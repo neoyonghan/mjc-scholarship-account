@@ -253,8 +253,8 @@ create policy "student_docs_delete_admin" on storage.objects for delete to authe
 --  select id, '장학담당' from auth.users where email = 'admin@mjc.ac.kr';
 --  ※ 관리자는 첫 로그인 때 OTP 앱 등록을 해야 신청내역을 볼 수 있습니다(is_admin 의 aal2 조건).
 --
---  [선택] 보관기간(5년) 지난 신청내역 확인
+--  [선택] 보관기간(지급 완료 후 1개월) 지난 신청내역 확인
 --  select id, stu_id, name, created_at from public.applications
---   where created_at < now() - interval '5 years';
+--   where created_at < now() - interval '1 month';
 --  ※ 삭제는 관리자 화면에서 하면 통장 사본도 함께 삭제됩니다.
 -- =====================================================================

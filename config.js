@@ -14,7 +14,7 @@ window.CONFIG = {
 
   TITLE: "명지전문대학 장학금 & 수당 계좌 등록(지급) · 학생용",
   CONTACT: "",            // 예) "문의: 학생처 장학팀 02-300-0000" (비워 두면 표시 안 함)
-  RETENTION: "지급 완료 후 5년",
+  RETENTION: "지급 완료 후 1개월",
 
   // 지급 구분 — 바꾸려면 supabase/schema.sql 의 pay_type check 도 같이 바꿔야 합니다.
   PAY_TYPES: ["경진대회", "기타"],
