@@ -121,7 +121,8 @@ create table if not exists public.applications (
   holder        text not null check (char_length(holder) between 1 and 30),
   bank_doc_path text,
   agreed        boolean not null check (agreed),
-  status        text not null default '접수' check (status in ('접수','확인완료','반려')),
+  status        text not null default '접수' constraint applications_status_check check (status in ('접수','확인완료','지급완료','반려')),
+  status_at     timestamptz,                    -- 상태가 바뀐 시각(트리거가 기록, 보관기간 계산 기준)
   admin_memo    text check (admin_memo is null or char_length(admin_memo) <= 300),
   created_at    timestamptz not null default now(),
   team          text constraint applications_team_len check (team is null or char_length(team) <= 60),
@@ -203,6 +204,18 @@ begin
 end $$;
 revoke all on function public.applications_guard() from public;
 
+-- 상태가 바뀐 시각 기록(지급완료·반려 후 1개월이 보관기간)
+create or replace function public.applications_status_at()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status is distinct from old.status then new.status_at := now(); end if;
+  return new;
+end $$;
+revoke all on function public.applications_status_at() from public;
+drop trigger if exists applications_status_at on public.applications;
+create trigger applications_status_at before update on public.applications
+  for each row execute function public.applications_status_at();
+
 drop trigger if exists applications_guard on public.applications;
 create trigger applications_guard before insert on public.applications
   for each row execute function public.applications_guard();
@@ -253,8 +266,9 @@ create policy "student_docs_delete_admin" on storage.objects for delete to authe
 --  select id, '장학담당' from auth.users where email = 'admin@mjc.ac.kr';
 --  ※ 관리자는 첫 로그인 때 OTP 앱 등록을 해야 신청내역을 볼 수 있습니다(is_admin 의 aal2 조건).
 --
---  [선택] 보관기간(지급 완료 후 1개월) 지난 신청내역 확인
---  select id, stu_id, name, created_at from public.applications
---   where created_at < now() - interval '1 month';
+--  [선택] 보관기간 지난 신청내역 확인 (관리자 화면의 '보관기간 경과 자료 일괄 삭제'와 같은 기준)
+--  select seq, status, created_at, status_at from public.applications
+--   where (status in ('지급완료','반려') and coalesce(status_at, created_at) < now() - interval '1 month')
+--      or (status = '접수' and created_at < now() - interval '1 month');
 --  ※ 삭제는 관리자 화면에서 하면 통장 사본도 함께 삭제됩니다.
 -- =====================================================================

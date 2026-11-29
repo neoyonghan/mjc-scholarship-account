@@ -155,6 +155,56 @@ async function load() {
 }
 $("#reloadBtn").onclick = load;
 
+/* ---------- 보관기간(1개월) 경과 자료 ----------
+   기준: 지급완료·반려 → 상태가 바뀐 시각(status_at), 접수 → 신청일. 확인완료는 지급 전이라 대상 아님. */
+const RETENTION_MONTHS = 1;
+function expiresAt(r) {
+  const base = r.status === "지급완료" || r.status === "반려" ? (r.status_at || r.created_at)
+             : r.status === "접수" ? r.created_at : null;
+  if (!base) return null;
+  const d = new Date(base); d.setMonth(d.getMonth() + RETENTION_MONTHS); return d;
+}
+const expiredList = () => all.filter(r => { const d = expiresAt(r); return d && d < new Date(); });
+function showExpired() {
+  const n = expiredList().length;
+  $("#expBox").classList.toggle("hidden", !n);
+  $("#expCnt").textContent = n;
+}
+const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+const idIn = list => "id=in.(" + list.map(r => r.id).join(",") + ")";
+
+$("#expDel").onclick = async () => {
+  const list = expiredList(); if (!list.length) return;
+  if (!(await askConfirm(`보관기간(${RETENTION_MONTHS}개월)이 지난 신청 ${list.length}건과 통장 사본을 삭제합니다.
+백업 없이 지워지며 되돌릴 수 없습니다.`, "삭제"))) return;
+  let done = 0;
+  try {
+    for (const part of chunks(list, 100)) {
+      const paths = part.map(r => r.bank_doc_path).filter(Boolean);
+      if (paths.length) await SB.removeFiles(CONFIG.BUCKET, paths);
+      await SB.remove("applications", idIn(part));
+      done += part.length;
+    }
+  } catch (err) { if (handleAuthError(err)) return; toast("일부만 삭제했습니다: " + err.message, 5000); }
+  const nos = list.slice(0, done).map(receiptNo).sort();
+  if (done) await addLog("보관기간 경과 삭제", `${done}건 (#${nos[0]}~#${nos[nos.length - 1]})`);
+  toast(`${done}건을 삭제했습니다.`); load();
+};
+
+/* ---------- 조회 결과의 확인완료 → 지급완료 ---------- */
+$("#paidBtn").onclick = async () => {
+  const list = current.filter(r => r.status === "확인완료");
+  if (!list.length) return toast("조회 결과에 확인완료 건이 없습니다.");
+  if (!(await askConfirm(`조회 결과의 확인완료 ${list.length}건을 지급완료로 바꿉니다.
+지급완료 후 ${RETENTION_MONTHS}개월이 지나면 삭제 대상이 됩니다.`, "지급완료"))) return;
+  let done = 0;
+  try {
+    for (const part of chunks(list, 100)) { await SB.update("applications", idIn(part) + "&status=eq." + encodeURIComponent("확인완료"), { status: "지급완료" }); done += part.length; }
+  } catch (err) { if (handleAuthError(err)) return; toast("일부만 바꿨습니다: " + err.message, 5000); }
+  if (done) await addLog("일괄 지급완료", `${done}건`);
+  toast(`${done}건을 지급완료로 바꿨습니다.`); load();
+};
+
 
 /* ---------- 중복 확인 (학번 · 성명 · 팀명) ----------
    same : 학번·성명·팀명이 모두 같은 신청이 2건 이상 → 같은 사람이 여러 번 제출
@@ -206,6 +256,7 @@ function render() {
   $("#sWait").textContent = latest.filter(r => r.status === "접수").length;
   $("#sChg").textContent = latest.filter(r => r._acctChanged).length;
   $("#sDup").textContent = new Set(all.filter(r => r._dup).map(r => r.stu_id)).size;
+  showExpired();
 
   const q = $("#q").value.trim().toLowerCase(), fp = $("#fPay").value, fs = $("#fStatus").value, fg = $("#fProg").value,
         f1 = $("#fFrom").value, f2 = $("#fTo").value, onlyChg = $("#fChg").checked, fd = $("#fDup").value;
@@ -219,7 +270,7 @@ function render() {
     && (!q || [r.name, r.stu_id, r.dept, r.email, r.team, receiptNo(r)].join(" ").toLowerCase().includes(q)));
   if (fd) current.sort((a, b) => dupSortKey(a, fd).localeCompare(dupSortKey(b, fd), "ko") || (b.created_at > a.created_at ? 1 : -1));
   $("#cnt").textContent = current.length;
-  const stTag = s => `<span class="tag ${s === "확인완료" ? "okk" : s === "반려" ? "rej" : "wait"}">${esc(s)}</span>`;
+  const stTag = s => `<span class="tag ${s === "확인완료" ? "okk" : s === "지급완료" ? "paid" : s === "반려" ? "rej" : "wait"}">${esc(s)}</span>`;
   $("#rows").innerHTML = current.length ? current.map(r => `<tr data-row="${esc(r.id)}">
     <td class="rno">${esc(receiptNo(r))}</td>
     <td>${stTag(r.status)}</td>
@@ -301,7 +352,7 @@ $("#rows").addEventListener("click", async e => {
     </div>
     <div class="grid" style="margin-top:16px">
       <div class="f"><label>처리 상태</label>
-        <select id="stSel">${["접수", "확인완료", "반려"].map(s => `<option ${s === r.status ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+        <select id="stSel">${["접수", "확인완료", "지급완료", "반려"].map(s => `<option ${s === r.status ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="f"><label>관리자 메모</label><input type="text" id="memo" maxlength="300" value="${esc(r.admin_memo || "")}"></div>
     </div>
     <div class="actions" style="margin-top:18px">
@@ -325,19 +376,19 @@ $("#rows").addEventListener("click", async e => {
       const name = `${personKey(r)}_${cap}${extOf(path)}`;
       fig.innerHTML = (blob.type.startsWith("image/") ? `<img src="${u}" alt="${cap}">` : `<div style="font-size:40px;padding:20px 0">📄</div>`)
         + `<figcaption>${cap} · <a href="#" data-dl>내려받기</a></figcaption>`;
-      $("[data-dl]", fig).onclick = ev => { ev.preventDefault(); saveBlob(blob, name); addLog("첨부서류 다운로드", `${r.stu_id} ${r.name} - ${cap}`); };
+      $("[data-dl]", fig).onclick = ev => { ev.preventDefault(); saveBlob(blob, name); addLog("첨부서류 다운로드", `#${receiptNo(r)} - ${cap}`); };
     } catch (err) { if (!handleAuthError(err)) fig.innerHTML = `<div class="empty" style="padding:30px 0">불러오기 실패</div><figcaption>${cap}</figcaption>`; }
   };
   show(r.bank_doc_path, "#fig-bank", "통장사본");
-  addLog("상세 조회", `${r.stu_id} ${r.name}`);
+  addLog("상세 조회", `#${receiptNo(r)}`);
 
   $("#saveBtn", bg).onclick = async () => {
     const status = $("#stSel", bg).value, memo = $("#memo", bg).value.trim();
-    if (r._acctChanged && status === "확인완료" && !memo)
+    if (r._acctChanged && (status === "확인완료" || status === "지급완료") && !memo)
       return toast("계좌변경 건입니다. 본인 확인 방법(예: 전화 확인 11/29)을 메모에 적어야 확인완료할 수 있습니다.", 5000);
     try {
       await SB.update("applications", "id=eq." + encodeURIComponent(r.id), { status, admin_memo: memo || null });
-      await addLog("상태 변경", `${r.stu_id} ${r.name}: ${r.status} → ${status}`);
+      await addLog("상태 변경", `#${receiptNo(r)}: ${r.status} → ${status}`);
       r.status = status; r.admin_memo = memo; render(); close(); toast("저장되었습니다.");
     } catch (err) { if (!handleAuthError(err)) toast("저장하지 못했습니다: " + err.message, 4000); }
   };
@@ -346,7 +397,7 @@ $("#rows").addEventListener("click", async e => {
     try {
       if (r.bank_doc_path) await SB.removeFiles(CONFIG.BUCKET, [r.bank_doc_path]);
       await SB.remove("applications", "id=eq." + encodeURIComponent(r.id));
-      await addLog("신청 삭제", `${r.stu_id} ${r.name} (접수번호 ${receiptNo(r)})`);
+      await addLog("신청 삭제", `#${receiptNo(r)}`);
       close(); toast("삭제되었습니다."); load();
     } catch (err) { if (!handleAuthError(err)) toast("삭제하지 못했습니다: " + err.message, 4000); }
   };
