@@ -122,7 +122,9 @@ F.stuName.addEventListener("blur", e => { if (!F.holder.value) F.holder.value = 
 $$(".drop").forEach(d => {
   d.innerHTML = EMPTY_DROP;
   const inp = F[d.dataset.for];
+  d.tabIndex = 0; d.setAttribute("role", "button"); d.setAttribute("aria-label", "통장 사본 파일 선택");
   d.addEventListener("click", () => inp.click());
+  d.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } });
   inp.addEventListener("change", () => {
     const f = inp.files[0]; if (!f) return;
     if (f.size > MAX) { toast("5MB 이하 파일만 첨부할 수 있습니다."); inp.value = ""; return; }
@@ -167,6 +169,8 @@ F.addEventListener("submit", async e => {
   if (!F.agree1.checked) mark(F.agree1);
   if (bad.length) {
     bad[0].scrollIntoView({ behavior: "smooth", block: "center" });
+    const first = bad[0].querySelector(".drop, input:not([type=file]):not(.hidden), select");
+    if (first) first.focus({ preventScroll: true });
     toast(`입력 내용을 확인하세요. (${bad.length}건)`); return;
   }
 

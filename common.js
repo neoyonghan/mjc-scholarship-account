@@ -61,3 +61,11 @@ function programState(p) {
   return "모집중";
 }
 const periodText = p => (p.start_date || p.end_date) ? `${p.start_date || ""} ~ ${p.end_date || ""}` : "상시";
+
+/* 라벨↔입력칸 연결: 라벨을 누르면 입력칸으로 이동, 화면낭독기가 항목 이름을 읽음 */
+$$(".f > label:not(.chk)").forEach((l, i) => {
+  const c = l.parentElement.querySelector("input:not([type=file]), select");
+  if (!c) return;
+  if (!c.id) c.id = "fld" + i;
+  l.htmlFor = c.id;
+});
