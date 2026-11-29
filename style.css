@@ -143,26 +143,14 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius
 textarea:focus{outline:2px solid var(--pri-soft);border-color:var(--pri)}
 #tmRows td:first-child,#tmRows td:nth-child(2){white-space:nowrap}
 
-/* ---- 상단 배너: 학교 파랑 그라데이션 + 노랑 포인트 ---- */
-header.hero{position:relative;overflow:hidden;padding:0;color:#fff;
-  background:linear-gradient(120deg,#0a3d96 0%,#1557c8 45%,#2f86f0 80%,#5fb4ff 100%)}
-/* 장식 원(활기찬 느낌) — 글자 뒤쪽 오른편에만 */
-header.hero::before,header.hero::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
-header.hero::before{width:clamp(160px,30vw,420px);aspect-ratio:1;right:-6%;top:-40%;
-  background:radial-gradient(circle,rgba(255,255,255,.32) 0,rgba(255,255,255,0) 70%)}
-header.hero::after{width:clamp(80px,11vw,170px);aspect-ratio:1;right:9%;top:16%;
-  border:clamp(6px,.9vw,12px) solid #ffd23f}
-@media (max-width:640px){header.hero::after{width:72px;right:-22px;top:-22px}}  /* 휴대폰: 제목과 겹치지 않게 모서리로 */
-.hero-in{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:clamp(18px,4vw,36px) clamp(16px,5vw,32px) 0}
-.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:clamp(15px,2.2vw,18px);letter-spacing:-.01em}
-.brand .sym{display:grid;place-items:center;width:clamp(40px,6vw,52px);aspect-ratio:1;background:#fff;border-radius:14px;box-shadow:0 4px 14px rgba(0,0,0,.15)}
-.brand .sym img{width:76%;height:auto}
-.brand small{display:block;font-size:.62em;font-weight:600;letter-spacing:.18em;opacity:.85}
-header.hero h1{margin:clamp(14px,2.6vw,24px) 0 0;font-size:clamp(22px,4vw,38px);font-weight:800;letter-spacing:-.02em;line-height:1.25;word-break:keep-all}
-header.hero h1 em{font-style:normal;color:#ffd23f}
-header.hero p{margin:8px 0 0;font-size:clamp(14px,1.8vw,17px);opacity:.92;line-height:1.5;word-break:keep-all}
-.hero-wave{display:block;position:relative;z-index:1;width:100%;height:clamp(22px,4vw,40px);margin-top:clamp(14px,3vw,28px)}
-@media (prefers-reduced-motion:no-preference){
-  header.hero::before{animation:heroFloat 9s ease-in-out infinite alternate}
-}
-@keyframes heroFloat{to{transform:translate(-4%,8%) scale(1.06)}}
+/* ---- 상단 바 + 배너 카드 (capstonecon 사이트와 같은 구성) ---- */
+header.top{position:sticky;top:0;z-index:5;background:#fff;color:var(--ink);border-bottom:1px solid var(--line);padding:0}
+.top-in{max-width:960px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px}
+.top-in .sym{height:40px;width:auto;flex:none}
+.brand{display:flex;flex-direction:column;min-width:0}
+.brand small{font-size:12px;color:var(--sub);letter-spacing:.04em}
+.brand b{font-size:17px;color:#0b2a6b;font-weight:800;letter-spacing:-.01em;word-break:keep-all}
+.hero{margin:0 0 14px;border-radius:16px;overflow:hidden;background:#0b2a6b;box-shadow:0 6px 24px rgba(10,30,80,.18)}
+.hero img{display:block;width:100%;height:auto}
+.lead{margin:0 0 18px;color:var(--sub);font-size:15px;word-break:keep-all}
+@media (max-width:640px){.hero{border-radius:10px}.brand b{font-size:15px}}
