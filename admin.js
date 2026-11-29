@@ -50,7 +50,9 @@ async function startMfa() {
     for (const f of factors) if (f.status !== "verified") await SB.mfaUnenroll(f.id);   // 중간에 그만둔 등록 정리
     const e = await SB.mfaEnroll();
     mfaFactor = e.id;
-    $("#mfaQr").src = e.totp.qr_code;
+    // Supabase는 "data:image/svg+xml;utf-8,<svg…>" 를 인코딩 없이 줌 → SVG 안의 '#'에서 주소가 잘려 이미지가 안 뜸
+    const q = e.totp.qr_code, comma = q.indexOf(",");
+    $("#mfaQr").src = /^data:image\/svg\+xml;utf-8,/.test(q) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.slice(comma + 1)) : q;
     $("#mfaSecret").textContent = e.totp.secret;
     $("#mfaSetup").classList.remove("hidden");
   }
