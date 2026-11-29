@@ -154,3 +154,4 @@ header.top{position:sticky;top:0;z-index:5;background:#fff;color:var(--ink);bord
 .hero img{display:block;width:100%;height:auto}
 .lead{margin:0 0 18px;color:var(--sub);font-size:15px;word-break:keep-all}
 @media (max-width:640px){.hero{border-radius:10px}.brand b{font-size:15px}}
+body[data-page="admin"] .top-in{max-width:1280px}  /* 관리자 화면 본문 폭(1280px)과 맞춤 */
