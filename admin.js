@@ -156,13 +156,20 @@ async function load() {
 $("#reloadBtn").onclick = load;
 
 /* ---------- 보관기간(1개월) 경과 자료 ----------
-   기준: 지급완료·반려 → 상태가 바뀐 시각(status_at), 접수 → 신청일. 확인완료는 지급 전이라 대상 아님. */
+   기준: 지급완료·반려 → 상태가 바뀐 시각(status_at), 접수 → 신청일. 확인완료는 지급 전이라 대상 아님.
+   같은 학번의 이전 신청은 최근 신청이 만료될 때 함께 삭제 대상. */
 const RETENTION_MONTHS = 1;
-function expiresAt(r) {
+function ownExpiry(r) {
   const base = r.status === "지급완료" || r.status === "반려" ? (r.status_at || r.created_at)
              : r.status === "접수" ? r.created_at : null;
   if (!base) return null;
   const d = new Date(base); d.setMonth(d.getMonth() + RETENTION_MONTHS); return d;
+}
+// 같은 학번의 이전 신청(예전 계좌)은 최근 신청이 만료될 때 함께 만료 — 지급에 쓰이지 않으니 따로 남기지 않음
+function expiresAt(r) {
+  const own = ownExpiry(r), head = (byStu.get(r.stu_id) || [])[0];
+  const viaLatest = head && head !== r ? ownExpiry(head) : null;
+  return own && viaLatest ? (own < viaLatest ? own : viaLatest) : own || viaLatest;
 }
 const expiredList = () => all.filter(r => { const d = expiresAt(r); return d && d < new Date(); });
 function showExpired() {

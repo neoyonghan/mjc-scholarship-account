@@ -270,5 +270,6 @@ create policy "student_docs_delete_admin" on storage.objects for delete to authe
 --  select seq, status, created_at, status_at from public.applications
 --   where (status in ('지급완료','반려') and coalesce(status_at, created_at) < now() - interval '1 month')
 --      or (status = '접수' and created_at < now() - interval '1 month');
+--  ※ 관리자 화면은 여기에 더해, 최근 신청이 만료된 학번의 이전 신청(예전 계좌)도 함께 삭제합니다.
 --  ※ 삭제는 관리자 화면에서 하면 통장 사본도 함께 삭제됩니다.
 -- =====================================================================
