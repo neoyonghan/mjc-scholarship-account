@@ -78,6 +78,14 @@ const SB = (() => {
       try { await fetch(base() + "/auth/v1/logout", { method: "POST", headers: headers() }); } catch { /* 무시 */ }
       session = null;
     },
+    /* 2단계 인증(TOTP) — 검증되면 aal2 세션으로 바뀜 */
+    mfaEnroll: () => req("POST", "/auth/v1/factors", { body: JSON.stringify({ factor_type: "totp" }), extra: json }),
+    mfaUnenroll: id => req("DELETE", "/auth/v1/factors/" + encodeURIComponent(id)),
+    async mfaVerify(id, code) {
+      const f = "/auth/v1/factors/" + encodeURIComponent(id);
+      const ch = await req("POST", f + "/challenge");
+      setSession(await req("POST", f + "/verify", { body: JSON.stringify({ challenge_id: ch.id, code }), extra: json }));
+    },
     updatePassword: password => req("PUT", "/auth/v1/user", { body: JSON.stringify({ password }), extra: json }),
 
     insert: (table, row) => req("POST", "/rest/v1/" + table,

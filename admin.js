@@ -21,11 +21,8 @@ $("#loginForm").addEventListener("submit", async e => {
   $("#lgBtn").disabled = true;
   try {
     await SB.signIn(email, pw);
-    const isAdmin = await SB.rpc("is_admin");
-    if (isAdmin !== true) { await SB.signOut(); msg.textContent = "관리자 권한이 없는 계정입니다."; return; }
-    $("#lgPw").value = ""; lastAct = Date.now();
-    await addLog("로그인");
-    enterAdmin();
+    $("#lgPw").value = "";
+    await startMfa();
   } catch (err) {
     const c = String(err.code || "");
     msg.textContent =
@@ -39,7 +36,47 @@ $("#loginForm").addEventListener("submit", async e => {
       : err.status === 400 ? "이메일 또는 비밀번호가 올바르지 않습니다."
       : "로그인하지 못했습니다. (" + (c ? c + ": " : "") + err.message + ")";
     console.warn("login error", err.status, c, err.message);
+    if (SB.loggedIn) await SB.signOut();   // 비밀번호는 맞았지만 OTP 등록 단계에서 실패한 경우
   } finally { $("#lgBtn").disabled = !configOK(); }
+});
+
+/* ---------- 2단계 인증: 등록된 OTP가 없으면 QR로 등록부터 ---------- */
+let mfaFactor = null;
+async function startMfa() {
+  const factors = (SB.user && SB.user.factors) || [];
+  const ok = factors.find(f => f.factor_type === "totp" && f.status === "verified");
+  if (ok) { mfaFactor = ok.id; $("#mfaSetup").classList.add("hidden"); }
+  else {
+    for (const f of factors) if (f.status !== "verified") await SB.mfaUnenroll(f.id);   // 중간에 그만둔 등록 정리
+    const e = await SB.mfaEnroll();
+    mfaFactor = e.id;
+    $("#mfaQr").src = e.totp.qr_code;
+    $("#mfaSecret").textContent = e.totp.secret;
+    $("#mfaSetup").classList.remove("hidden");
+  }
+  $("#loginForm").classList.add("hidden");
+  $("#mfaForm").classList.remove("hidden");
+  $("#mfaCode").value = ""; $("#mfaCode").focus();
+}
+
+$("#mfaForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const code = $("#mfaCode").value.trim(), msg = $("#lgMsg");
+  msg.textContent = "";
+  if (!/^\d{6}$/.test(code)) { msg.textContent = "6자리 숫자를 입력하세요."; return; }
+  $("#mfaBtn").disabled = true;
+  try {
+    await SB.mfaVerify(mfaFactor, code);
+    if (await SB.rpc("is_admin") !== true) { await logout(); msg.textContent = "관리자 권한이 없는 계정입니다."; return; }
+    lastAct = Date.now();
+    await addLog("로그인");
+    enterAdmin();
+  } catch (err) {
+    msg.textContent = err.status === 422 || /mfa|code|totp/i.test(err.code + err.message)
+      ? "코드가 올바르지 않거나 만료되었습니다. 앱의 새 코드를 입력하세요."
+      : "확인하지 못했습니다: " + err.message;
+    if (handleAuthError(err)) return;
+  } finally { $("#mfaBtn").disabled = false; }
 });
 
 function enterAdmin() {
@@ -58,6 +95,8 @@ async function logout(reason) {
   $("#rows").innerHTML = ""; $("#logRows").innerHTML = "";
   $$(".modal-bg").forEach(m => m.remove());
   $("#adminBox").classList.add("hidden");
+  $("#mfaForm").classList.add("hidden");
+  $("#loginForm").classList.remove("hidden");
   $("#loginBox").classList.remove("hidden");
   if (reason) toast(reason, 4000);
 }
@@ -292,6 +331,8 @@ $("#rows").addEventListener("click", async e => {
 
   $("#saveBtn", bg).onclick = async () => {
     const status = $("#stSel", bg).value, memo = $("#memo", bg).value.trim();
+    if (r._acctChanged && status === "확인완료" && !memo)
+      return toast("계좌변경 건입니다. 본인 확인 방법(예: 전화 확인 11/29)을 메모에 적어야 확인완료할 수 있습니다.", 5000);
     try {
       await SB.update("applications", "id=eq." + encodeURIComponent(r.id), { status, admin_memo: memo || null });
       await addLog("상태 변경", `${r.stu_id} ${r.name}: ${r.status} → ${status}`);

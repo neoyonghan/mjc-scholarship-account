@@ -34,6 +34,15 @@
       <input type="password" id="lgPw" placeholder="비밀번호" autocomplete="current-password" style="margin-bottom:10px">
       <button class="btn pri" id="lgBtn" style="width:100%">로그인</button>
     </form>
+    <form id="mfaForm" class="hidden">
+      <div id="mfaSetup" class="hidden" style="text-align:center;margin-bottom:10px">
+        <p class="hint">처음 한 번: Google Authenticator 등 OTP 앱으로 QR을 찍으세요.</p>
+        <img id="mfaQr" alt="OTP 등록 QR 코드" width="180" height="180">
+        <p class="hint">QR이 안 되면 키 직접 입력: <code id="mfaSecret"></code></p>
+      </div>
+      <input type="text" id="mfaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="OTP 앱의 6자리 코드" style="margin-bottom:10px">
+      <button class="btn pri" id="mfaBtn" style="width:100%">확인</button>
+    </form>
     <div class="hint" id="lgMsg" style="margin-top:8px;color:var(--err)"></div>
   </div>
 
