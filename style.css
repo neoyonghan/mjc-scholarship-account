@@ -166,3 +166,21 @@ body[data-page="admin"] .top-in{max-width:1280px}  /* 관리자 화면 본문 �
 .linkbtn{border:0;background:none;padding:0;font:inherit;color:var(--pri);cursor:pointer;white-space:nowrap}
 .linkbtn:hover{text-decoration:underline}
 .pstat{margin-top:3px;display:flex;gap:4px;flex-wrap:wrap}
+/* 현황 카드: 누르면 목록 */
+.statgroup{margin-bottom:10px}
+.statgroup .glabel{display:block;font-size:12.5px;font-weight:700;color:var(--sub);margin:0 0 6px 2px}
+.statgroup .glabel small{font-weight:400;margin-left:4px}
+.statgroup .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));margin-bottom:0}
+button.stat{font:inherit;text-align:left;cursor:pointer;color:inherit;transition:border-color .15s,background .15s}
+button.stat:hover{border-color:var(--pri)}
+button.stat:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+button.stat.on{border-color:var(--pri);background:var(--pri-soft);box-shadow:inset 0 0 0 1px var(--pri)}
+.stat.st-wait b{color:var(--sub)}
+.stat.st-ok b{color:var(--ok)}
+.stat.st-paid b{color:#1f4e9c}
+.stat.st-rej b{color:var(--err)}
+.stat.st-del b{color:#7c4a03}
+.stat.st-chg b{color:var(--warn)}
+.stat .sdel{display:block;font-size:11.5px;color:var(--sub);margin-top:2px}
+.statnote{margin:2px 0 14px}
+.tag.del{background:#f3ece4;color:#7c4a03}

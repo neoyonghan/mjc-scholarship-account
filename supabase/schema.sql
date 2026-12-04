@@ -2,7 +2,7 @@
 --  장학금 & 수당 계좌 등록 — DB·보안 규칙 (운영 DB 기준, 2026-11-29 추출)
 --  Supabase > SQL Editor 에 붙여넣고 Run. 여러 번 실행해도 안전합니다.
 --  ※ 이 프로젝트에는 다른 앱(partners_day, mjc_eval)도 있습니다. 이 파일은
---    장학 시스템 객체(public 의 테이블 5개·함수 5개, student-docs 버킷)만 다룹니다.
+--    장학 시스템 객체(public 의 테이블 6개·함수 7개, student-docs 버킷)만 다룹니다.
 -- =====================================================================
 
 -- ---------- 관리자 ----------
@@ -219,6 +219,35 @@ create trigger applications_status_at before update on public.applications
 drop trigger if exists applications_guard on public.applications;
 create trigger applications_guard before insert on public.applications
   for each row execute function public.applications_guard();
+
+-- ---------- 삭제된 신청 건수(사업·대회별 누적 현황용, 개인정보 없음) ----------
+create table if not exists public.application_deletions (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  program_id uuid,                              -- 삭제 당시 사업·대회(사업이 나중에 지워져도 숫자는 남음)
+  program    text,
+  status     text                               -- 삭제 당시 처리 상태
+);
+create index if not exists application_deletions_program_idx on public.application_deletions (program_id);
+alter table public.application_deletions enable row level security;
+revoke all on public.application_deletions from anon, authenticated;
+grant select on public.application_deletions to authenticated;
+drop policy if exists "application_deletions_select_admin" on public.application_deletions;
+create policy "application_deletions_select_admin" on public.application_deletions for select to authenticated
+  using ((select public.is_admin()));
+
+-- 신청서가 삭제되면(개별·일괄 모두) 사업·상태만 자동 기록
+create or replace function public.applications_deleted()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.application_deletions (program_id, program, status)
+  values (old.program_id, old.program, old.status);
+  return old;
+end $$;
+revoke all on function public.applications_deleted() from public;
+drop trigger if exists applications_deleted on public.applications;
+create trigger applications_deleted after delete on public.applications
+  for each row execute function public.applications_deleted();
 
 -- ---------- 작업 기록(수정·삭제 불가) ----------
 create table if not exists public.admin_logs (

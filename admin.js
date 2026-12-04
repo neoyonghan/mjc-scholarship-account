@@ -11,6 +11,7 @@ let progSel = "";                     // 신청내역 탭에서 고른 사업·�
 const progKey = r => r.program_id || "__none";
 const inProg = (r, sel = progSel) => !sel || progKey(r) === sel;
 let headSP = new Map();               // 학번+사업별 가장 최근 신청
+let dels = [];                        // 삭제된 신청 기록(사업·상태만)
 
 async function addLog(action, detail = "") {
   try { await SB.insert("admin_logs", { action, detail: String(detail).slice(0, 300) }); } catch (e) { console.warn("log", e); }
@@ -155,6 +156,8 @@ async function load() {
     });
   }
   markDuplicates();
+  try { dels = await SB.selectAll("application_deletions", "select=program_id,status&order=id.asc"); }
+  catch (err) { console.warn("deletions", err); dels = null; }
   $("#prog").textContent = "";
   await loadPrograms();
   render(); loadLogs();
@@ -178,7 +181,8 @@ function expiresAt(r) {
   const viaLatest = head && head !== r ? ownExpiry(head) : null;
   return own && viaLatest ? (own < viaLatest ? own : viaLatest) : own || viaLatest;
 }
-const expiredList = () => all.filter(r => { const d = expiresAt(r); return d && d < new Date(); });
+const isExpired = r => { const d = expiresAt(r); return !!d && d < new Date(); };
+const expiredList = () => all.filter(isExpired);
 function showExpired() {
   const n = expiredList().length;
   $("#expBox").classList.toggle("hidden", !n);
@@ -287,21 +291,25 @@ function render() {
   $("#sWait").textContent = latest.filter(r => r.status === "접수").length;
   $("#sOk").textContent = latest.filter(r => r.status === "확인완료").length;
   $("#sPaid").textContent = latest.filter(r => r.status === "지급완료").length;
+  $("#sRej").textContent = latest.filter(r => r.status === "반려").length;
+  $("#sExp").textContent = scope.filter(isExpired).length;
+  $("#sDel").textContent = dels ? `누적 삭제 ${dels.filter(d => inProg(d)).length}건` : "누적 삭제 -";
   $("#sChg").textContent = latest.filter(r => r._acctChanged).length;
   $("#sDup").textContent = new Set(scope.filter(r => r._dup).map(r => r.stu_id)).size;
   showExpired();
 
   const q = $("#q").value.trim().toLowerCase(), fp = $("#fPay").value, fs = $("#fStatus").value,
-        f1 = $("#fFrom").value, f2 = $("#fTo").value, onlyChg = $("#fChg").checked, fd = $("#fDup").value;
+        f1 = $("#fFrom").value, f2 = $("#fTo").value, onlyChg = $("#fChg").checked, onlyExp = $("#fExp").checked, fd = $("#fDup").value;
   // 중복 확인 조건을 고르면 '최근 신청만'과 관계없이 해당 신청을 모두 보여 줌(나란히 비교)
   const onlyLatest = $("#fLatest").checked && !fd;
   $("#fLatest").disabled = !!fd;
-  current = scope.filter(r => (!onlyLatest || r._latest) && (!onlyChg || r._acctChanged) && dupMatch(r, fd)
+  current = scope.filter(r => (!onlyLatest || r._latest) && (!onlyChg || r._acctChanged) && (!onlyExp || isExpired(r)) && dupMatch(r, fd)
     && (!fp || r.pay_type === fp) && (!fs || r.status === fs)
     && (!f1 || loc(r.created_at).slice(0, 10) >= f1) && (!f2 || loc(r.created_at).slice(0, 10) <= f2)
     && (!q || [r.name, r.stu_id, r.dept, r.email, r.team, receiptNo(r)].join(" ").toLowerCase().includes(q)));
   if (fd) current.sort((a, b) => dupSortKey(a, fd).localeCompare(dupSortKey(b, fd), "ko") || (b.created_at > a.created_at ? 1 : -1));
   $("#cnt").textContent = current.length;
+  markCard();
   const stTag = s => `<span class="tag ${s === "확인완료" ? "okk" : s === "지급완료" ? "paid" : s === "반려" ? "rej" : "wait"}">${esc(s)}</span>`;
   $("#rows").innerHTML = current.length ? current.map(r => `<tr data-row="${esc(r.id)}">
     <td class="rno">${esc(receiptNo(r))}</td>
@@ -316,12 +324,41 @@ function render() {
     <td class="act"><button class="btn ghost sm" data-view="${esc(r.id)}">상세</button></td></tr>`).join("")
     : `<tr><td colspan="10" class="empty">조회된 신청내역이 없습니다.</td></tr>`;
 }
-["q", "fPay", "fStatus", "fFrom", "fTo", "fLatest", "fChg", "fDup"].forEach(id => $("#" + id).addEventListener("input", render));
-$("#sDupBox").onclick = () => { $("#fDup").value = "any"; render(); $("#fDup").scrollIntoView({ behavior: "smooth", block: "center" }); };
-$("#fReset").onclick = () => {
-  ["q", "fPay", "fStatus", "fFrom", "fTo", "fDup"].forEach(id => $("#" + id).value = "");   // 고른 사업·대회는 유지
-  $("#fLatest").checked = true; $("#fChg").checked = false; render();
+["q", "fPay", "fStatus", "fFrom", "fTo", "fLatest", "fChg", "fExp", "fDup"].forEach(id => $("#" + id).addEventListener("input", render));
+
+/* ---------- 현황 카드: 누르면 해당 목록 ---------- */
+const CARDS = {
+  stu:  { latest: true },
+  all:  { latest: false },
+  wait: { latest: true, status: "접수" },
+  ok:   { latest: true, status: "확인완료" },
+  paid: { latest: true, status: "지급완료" },
+  rej:  { latest: true, status: "반려" },
+  exp:  { latest: false, exp: true },
+  chg:  { latest: true, chg: true },
+  dup:  { dup: "any" },
 };
+function resetFilters() {
+  ["q", "fPay", "fStatus", "fFrom", "fTo", "fDup"].forEach(id => $("#" + id).value = "");   // 고른 사업·대회는 유지
+  $("#fLatest").checked = true; $("#fChg").checked = false; $("#fExp").checked = false;
+}
+function cardState() {
+  return { latest: $("#fLatest").checked, status: $("#fStatus").value, exp: $("#fExp").checked, chg: $("#fChg").checked, dup: $("#fDup").value,
+           other: !!($("#q").value.trim() || $("#fPay").value || $("#fFrom").value || $("#fTo").value) };
+}
+// 지금 조건이 어느 카드와 같은지 표시
+function markCard() {
+  const s = cardState();
+  const match = c => !s.other && (c.dup || "") === s.dup && (c.dup ? true : !!c.latest === s.latest) && (c.status || "") === s.status && !!c.exp === s.exp && !!c.chg === s.chg;
+  $$("[data-card]").forEach(b => { const on = match(CARDS[b.dataset.card]); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+}
+$$("[data-card]").forEach(b => b.addEventListener("click", () => {
+  const c = CARDS[b.dataset.card]; resetFilters();
+  $("#fLatest").checked = c.latest !== false; $("#fStatus").value = c.status || "";
+  $("#fExp").checked = !!c.exp; $("#fChg").checked = !!c.chg; $("#fDup").value = c.dup || "";
+  render(); $("#listCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}));
+$("#fReset").onclick = () => { resetFilters(); render(); };
 
 async function loadLogs() {
   try {
@@ -421,7 +458,9 @@ $("#rows").addEventListener("click", async e => {
     try {
       await SB.update("applications", "id=eq." + encodeURIComponent(r.id), { status, admin_memo: memo || null });
       await addLog("상태 변경", `#${receiptNo(r)}: ${r.status} → ${status}`);
-      r.status = status; r.admin_memo = memo; render(); close(); toast("저장되었습니다.");
+      if (status !== r.status) r.status_at = new Date().toISOString();   // 보관기간 기준 시각(서버 트리거와 같게)
+      r.status = status; r.admin_memo = memo; close(); toast("저장되었습니다.");
+      await loadPrograms(); render();                                       // 사업·대회 관리 표의 상태별 건수도 바로 반영
     } catch (err) { if (!handleAuthError(err)) toast("저장하지 못했습니다: " + err.message, 4000); }
   };
   $("#delBtn", bg).onclick = async () => {
@@ -525,12 +564,14 @@ async function loadPrograms() {
   catch (err) { console.warn(err); teamsAll = []; }
   const tcount = id => teamsAll.filter(t => t.program_id === id).length;
   // 사업별 신청 현황: 학생 수·건수 + 처리 상태별(학번별 최근 신청 기준)
+  const nd = id => (dels || []).filter(d => d.program_id === id).length;
   const summary = id => {
     const list = all.filter(r => r.program_id === id);
-    if (!list.length) return `<span class="hint">신청 없음</span>`;
+    if (!list.length) return `<span class="hint">신청 없음${nd(id) ? ` · 삭제 ${nd(id)}건` : ""}</span>`;
     const lat = list.filter(r => r._latest), c = s => lat.filter(r => r.status === s).length;
     const parts = [["접수", "wait"], ["확인완료", "okk"], ["지급완료", "paid"], ["반려", "rej"]]
-      .filter(([s]) => c(s)).map(([s, k]) => `<span class="tag ${k}">${s} ${c(s)}</span>`).join(" ");
+      .filter(([s]) => c(s)).map(([s, k]) => `<span class="tag ${k}">${s} ${c(s)}</span>`).join(" ")
+      + (nd(id) ? ` <span class="tag del" title="지금까지 삭제한 신청">삭제 ${nd(id)}</span>` : "");
     return `<button type="button" class="linkbtn" data-pview="${esc(id)}" title="이 사업·대회의 신청내역 보기"><b>${new Set(list.map(r => r.stu_id)).size}명</b> · ${list.length}건 ›</button><div class="pstat">${parts}</div>`;
   };
   const stTag = st => `<span class="tag ${st === "모집중" ? "okk" : st === "예정" ? "soon" : "wait"}">${st}</span>`;
