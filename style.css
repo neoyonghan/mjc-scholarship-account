@@ -156,3 +156,13 @@ header.top{position:sticky;top:0;z-index:5;background:#fff;color:var(--ink);bord
 @media (max-width:640px){.hero{border-radius:10px}.brand b{font-size:15px}}
 body[data-page="admin"] .top-in{max-width:1280px}  /* 관리자 화면 본문 폭(1280px)과 맞춤 */
 .tag.paid{background:#e0ecff;color:#1f4e9c}
+/* 사업·대회별 신청 현황 */
+.progtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.progtabs button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font-size:13.5px;cursor:pointer;color:var(--ink);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.progtabs button .cnt{display:inline-block;min-width:20px;padding:0 6px;margin-left:2px;border-radius:10px;background:#eef1f6;color:var(--sub);font-size:12px;text-align:center}
+.progtabs button.on{border-color:var(--pri);background:var(--pri-soft);color:var(--pri);font-weight:600}
+.progtabs button.on .cnt{background:var(--pri);color:#fff}
+.statscope{margin:0 0 8px}
+.linkbtn{border:0;background:none;padding:0;font:inherit;color:var(--pri);cursor:pointer;white-space:nowrap}
+.linkbtn:hover{text-decoration:underline}
+.pstat{margin-top:3px;display:flex;gap:4px;flex-wrap:wrap}

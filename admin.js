@@ -7,6 +7,10 @@ CONFIG.PAY_TYPES.forEach(p => { $("#fPay").add(new Option(p, p)); $("#pgType").a
 const IDLE_MS = (CONFIG.IDLE_MINUTES || 15) * 60 * 1000;
 let lastAct = Date.now();
 let all = [], current = [], byStu = new Map(), programs = [], editingProg = null, teamsAll = [];
+let progSel = "";                     // 신청내역 탭에서 고른 사업·대회 ("" 전체, "__none" 사업 없이 신청)
+const progKey = r => r.program_id || "__none";
+const inProg = (r, sel = progSel) => !sel || progKey(r) === sel;
+let headSP = new Map();               // 학번+사업별 가장 최근 신청
 
 async function addLog(action, detail = "") {
   try { await SB.insert("admin_logs", { action, detail: String(detail).slice(0, 300) }); } catch (e) { console.warn("log", e); }
@@ -140,9 +144,11 @@ async function load() {
   // 학번별 묶기(최근순) + 계좌 변경 여부
   byStu = new Map();
   for (const r of all) { if (!byStu.has(r.stu_id)) byStu.set(r.stu_id, []); byStu.get(r.stu_id).push(r); }
+  // '최근 신청'은 사업·대회마다 따로: 두 사업에 신청한 학생은 사업별로 1건씩 처리 대상
+  headSP = new Map();
+  for (const r of all) { const k = r.stu_id + "|" + progKey(r); r._latest = !headSP.has(k); if (r._latest) headSP.set(k, r); }
   for (const list of byStu.values()) {
     list.forEach((r, i) => {
-      r._latest = i === 0;
       r._count = list.length;
       const prev = list[i + 1];
       r._acctChanged = !!prev && (digits(prev.account) !== digits(r.account) || prev.bank !== r.bank);
@@ -157,7 +163,7 @@ $("#reloadBtn").onclick = load;
 
 /* ---------- 보관기간(1개월) 경과 자료 ----------
    기준: 지급완료·반려 → 상태가 바뀐 시각(status_at), 접수 → 신청일. 확인완료는 지급 전이라 대상 아님.
-   같은 학번의 이전 신청은 최근 신청이 만료될 때 함께 삭제 대상. */
+   같은 학번·같은 사업·대회의 이전 신청은 그 사업의 최근 신청이 만료될 때 함께 삭제 대상. */
 const RETENTION_MONTHS = 1;
 function ownExpiry(r) {
   const base = r.status === "지급완료" || r.status === "반려" ? (r.status_at || r.created_at)
@@ -165,9 +171,10 @@ function ownExpiry(r) {
   if (!base) return null;
   const d = new Date(base); d.setMonth(d.getMonth() + RETENTION_MONTHS); return d;
 }
-// 같은 학번의 이전 신청(예전 계좌)은 최근 신청이 만료될 때 함께 만료 — 지급에 쓰이지 않으니 따로 남기지 않음
+// 같은 사업·대회의 이전 신청(예전 계좌)은 그 사업의 최근 신청이 만료될 때 함께 만료 — 지급에 쓰이지 않으니 따로 남기지 않음
+// (다른 사업·대회 신청은 각자 지급에 쓰이므로 서로 영향 없음)
 function expiresAt(r) {
-  const own = ownExpiry(r), head = (byStu.get(r.stu_id) || [])[0];
+  const own = ownExpiry(r), head = headSP.get(r.stu_id + "|" + progKey(r));
   const viaLatest = head && head !== r ? ownExpiry(head) : null;
   return own && viaLatest ? (own < viaLatest ? own : viaLatest) : own || viaLatest;
 }
@@ -214,8 +221,8 @@ $("#paidBtn").onclick = async () => {
 
 
 /* ---------- 중복 확인 (학번 · 성명 · 팀명) ----------
-   same : 학번·성명·팀명이 모두 같은 신청이 2건 이상 → 같은 사람이 여러 번 제출
-   stu  : 같은 학번인데 성명이나 팀명이 다른 신청이 있음 → 학번 오타 또는 다른 팀 중복 신청 확인
+   same : 같은 사업·대회에 학번·성명·팀명이 모두 같은 신청이 2건 이상 → 같은 사람이 여러 번 제출
+   stu  : 같은 학번인데 성명이 다르거나, 같은 사업·대회에서 팀명이 다른 신청이 있음 → 학번 오타 또는 다른 팀 중복 신청 확인
    name : 같은 성명인데 학번이 다른 신청이 있음 → 동명이인인지, 학번을 잘못 쓴 것인지 확인
    team : 같은 사업·같은 팀에 신청한 학생 수(정보용, 팀원은 여럿이 정상)                         */
 const nm = s => String(s || "").replace(/\s+/g, "");
@@ -224,17 +231,18 @@ const receiptNo = r => (r.seq ? String(r.seq).padStart(3, "0") : r.id.slice(0, 8
 let dupGroups = { same: new Map(), name: new Map(), team: new Map() };
 function markDuplicates() {
   const group = keyOf => { const m = new Map(); for (const r of all) { const k = keyOf(r); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
-  const same = group(r => `${r.stu_id}|${nm(r.name)}|${tm(r.team)}`);
+  const sameKey = r => `${progKey(r)}|${r.stu_id}|${nm(r.name)}|${tm(r.team)}`;
+  const same = group(sameKey);
   const name = group(r => nm(r.name));
   const team = group(r => (r.team ? `${r.program_id || ""}|${tm(r.team)}` : null));
   dupGroups = { same, name, team };
   for (const r of all) {
-    const s = same.get(`${r.stu_id}|${nm(r.name)}|${tm(r.team)}`);
+    const s = same.get(sameKey(r));
     const st = byStu.get(r.stu_id) || [];
     const nmList = name.get(nm(r.name)) || [];
     const tmList = r.team ? team.get(`${r.program_id || ""}|${tm(r.team)}`) || [] : [];
     r._dupSame = s.length > 1 ? s.length : 0;
-    r._dupStu = st.some(x => nm(x.name) !== nm(r.name) || tm(x.team) !== tm(r.team));
+    r._dupStu = st.some(x => nm(x.name) !== nm(r.name) || (progKey(x) === progKey(r) && tm(x.team) !== tm(r.team)));
     r._dupName = new Set(nmList.map(x => x.stu_id)).size > 1;
     r._teamN = new Set(tmList.map(x => x.stu_id)).size;
     r._dup = !!(r._dupSame || r._dupStu || r._dupName);
@@ -256,23 +264,40 @@ function dupTags(r) {
        + (r._dupName ? `<span class="tag dup2" title="같은 성명으로 다른 학번이 있음(동명이인 또는 학번 오타)">성명 확인</span> ` : "");
 }
 
+const progLabel = sel => !sel ? "전체 사업·대회" : sel === "__none" ? "사업·대회 없이 신청" : ((programs.find(p => p.id === sel) || {}).name || "삭제된 사업·대회");
+
+/* 사업·대회 선택 탭: 고른 사업의 신청만 현황·목록에 나옴 */
+function drawProgTabs() {
+  if (progSel && progSel !== "__none" && !programs.some(p => p.id === progSel)) progSel = "";
+  const n = sel => all.filter(r => inProg(r, sel)).length;
+  const tab = (sel, label, title = "") => `<button type="button" role="tab" data-psel="${esc(sel)}" class="${progSel === sel ? "on" : ""}" aria-selected="${progSel === sel}" title="${esc(title)}">${esc(label)} <span class="cnt">${n(sel)}</span></button>`;
+  $("#progTabs").innerHTML = tab("", "전체")
+    + programs.map(p => tab(p.id, p.name, `${p.pay_type} · ${programState(p)} · ${periodText(p)}`)).join("")
+    + (n("__none") || progSel === "__none" ? tab("__none", "사업·대회 없이 신청") : "");
+}
+function selectProg(sel) { progSel = sel; drawProgTabs(); render(); }
+$("#progTabs").addEventListener("click", e => { const b = e.target.closest("[data-psel]"); if (b) selectProg(b.dataset.psel); });
+
 function render() {
-  const latest = all.filter(r => r._latest);
-  $("#sStu").textContent = byStu.size;
-  $("#sAll").textContent = all.length;
+  const scope = all.filter(r => inProg(r));
+  const latest = scope.filter(r => r._latest);
+  $("#statScope").innerHTML = `<b>${esc(progLabel(progSel))}</b> 현황` + (progSel ? "" : " · 위에서 사업·대회를 고르면 그 사업만 따로 집계합니다");
+  $("#sStu").textContent = new Set(scope.map(r => r.stu_id)).size;
+  $("#sAll").textContent = scope.length;
   $("#sWait").textContent = latest.filter(r => r.status === "접수").length;
+  $("#sOk").textContent = latest.filter(r => r.status === "확인완료").length;
+  $("#sPaid").textContent = latest.filter(r => r.status === "지급완료").length;
   $("#sChg").textContent = latest.filter(r => r._acctChanged).length;
-  $("#sDup").textContent = new Set(all.filter(r => r._dup).map(r => r.stu_id)).size;
+  $("#sDup").textContent = new Set(scope.filter(r => r._dup).map(r => r.stu_id)).size;
   showExpired();
 
-  const q = $("#q").value.trim().toLowerCase(), fp = $("#fPay").value, fs = $("#fStatus").value, fg = $("#fProg").value,
+  const q = $("#q").value.trim().toLowerCase(), fp = $("#fPay").value, fs = $("#fStatus").value,
         f1 = $("#fFrom").value, f2 = $("#fTo").value, onlyChg = $("#fChg").checked, fd = $("#fDup").value;
   // 중복 확인 조건을 고르면 '최근 신청만'과 관계없이 해당 신청을 모두 보여 줌(나란히 비교)
   const onlyLatest = $("#fLatest").checked && !fd;
   $("#fLatest").disabled = !!fd;
-  current = all.filter(r => (!onlyLatest || r._latest) && (!onlyChg || r._acctChanged) && dupMatch(r, fd)
+  current = scope.filter(r => (!onlyLatest || r._latest) && (!onlyChg || r._acctChanged) && dupMatch(r, fd)
     && (!fp || r.pay_type === fp) && (!fs || r.status === fs)
-    && (!fg || (fg === "__none" ? !r.program_id : r.program_id === fg))
     && (!f1 || loc(r.created_at).slice(0, 10) >= f1) && (!f2 || loc(r.created_at).slice(0, 10) <= f2)
     && (!q || [r.name, r.stu_id, r.dept, r.email, r.team, receiptNo(r)].join(" ").toLowerCase().includes(q)));
   if (fd) current.sort((a, b) => dupSortKey(a, fd).localeCompare(dupSortKey(b, fd), "ko") || (b.created_at > a.created_at ? 1 : -1));
@@ -291,10 +316,10 @@ function render() {
     <td class="act"><button class="btn ghost sm" data-view="${esc(r.id)}">상세</button></td></tr>`).join("")
     : `<tr><td colspan="10" class="empty">조회된 신청내역이 없습니다.</td></tr>`;
 }
-["q", "fPay", "fStatus", "fProg", "fFrom", "fTo", "fLatest", "fChg", "fDup"].forEach(id => $("#" + id).addEventListener("input", render));
+["q", "fPay", "fStatus", "fFrom", "fTo", "fLatest", "fChg", "fDup"].forEach(id => $("#" + id).addEventListener("input", render));
 $("#sDupBox").onclick = () => { $("#fDup").value = "any"; render(); $("#fDup").scrollIntoView({ behavior: "smooth", block: "center" }); };
 $("#fReset").onclick = () => {
-  ["q", "fPay", "fStatus", "fProg", "fFrom", "fTo", "fDup"].forEach(id => $("#" + id).value = "");
+  ["q", "fPay", "fStatus", "fFrom", "fTo", "fDup"].forEach(id => $("#" + id).value = "");   // 고른 사업·대회는 유지
   $("#fLatest").checked = true; $("#fChg").checked = false; render();
 };
 
@@ -412,15 +437,18 @@ $("#rows").addEventListener("click", async e => {
 
 /* ---------- 다운로드 ---------- */
 const today = () => loc(new Date().toISOString()).slice(0, 10).replace(/-/g, "");
+const fileTag = opt => opt.scope === "all" || !progSel ? "" : "_" + safeName(progLabel(progSel)).slice(0, 40);
 function chooseOptions(title, withAccount) {
   return new Promise(res => {
-    const filtered = current.length !== all.length;
+    const scoped = progSel ? all.filter(r => inProg(r)) : null;
+    const filtered = current.length !== (scoped || all).length;
     const bg = document.createElement("div"); bg.className = "modal-bg";
     bg.innerHTML = `<div class="modal" style="max-width:440px"><h3>${title}</h3>
       <label style="margin-top:4px">다운로드 범위</label>
       <div class="seg" style="flex-direction:column;gap:8px">
         <label><input type="radio" name="scope" value="cur" checked><div>현재 조회 결과<small>${current.length}건${filtered ? " (검색·필터 적용)" : ""}</small></div></label>
-        <label><input type="radio" name="scope" value="all"><div>전체 신청내역<small>${all.length}건 (변경 전 신청 포함)</small></div></label>
+        ${scoped ? `<label><input type="radio" name="scope" value="prog"><div>${esc(progLabel(progSel))} 전체<small>${scoped.length}건 (변경 전 신청 포함)</small></div></label>` : ""}
+        <label><input type="radio" name="scope" value="all"><div>전체 신청내역 (모든 사업·대회)<small>${all.length}건 (변경 전 신청 포함)</small></div></label>
       </div>
       ${withAccount ? `<label style="margin-top:14px">계좌번호</label>
       <div class="seg"><label><input type="radio" name="acc" value="full" checked><div>전체 표시<small>이체 작업용</small></div></label>
@@ -432,7 +460,8 @@ function chooseOptions(title, withAccount) {
     $("#dOk", bg).onclick = () => {
       const scope = $("input[name=scope]:checked", bg).value;
       const mask = withAccount && $("input[name=acc]:checked", bg).value === "mask";
-      bg.remove(); res({ list: scope === "all" ? all : current, scope, mask });
+      bg.remove(); res({ list: scope === "all" ? all : scope === "prog" ? scoped : current, scope, mask,
+                         label: scope === "all" ? "전체" : progLabel(progSel) + (scope === "prog" ? " 전체" : " 조회결과") });
     };
   });
 }
@@ -448,8 +477,8 @@ $("#xlsxBtn").onclick = async () => {
   if (!all.length) return toast("신청내역이 없습니다.");
   const opt = await chooseOptions("신청내역 엑셀 다운로드", true); if (!opt) return;
   if (!opt.list.length) return toast("다운로드할 내역이 없습니다.");
-  saveBlob(makeXlsx("신청내역", XL_HEAD, opt.list.map((r, i) => toRow(r, i, opt.mask)), XL_W), `장학금수당_계좌신청내역_${today()}.xlsx`);
-  await addLog("엑셀 다운로드", `${opt.list.length}건 · ${opt.scope === "all" ? "전체" : "조회결과"} · 계좌번호 ${opt.mask ? "가림" : "전체"}`);
+  saveBlob(makeXlsx("신청내역", XL_HEAD, opt.list.map((r, i) => toRow(r, i, opt.mask)), XL_W), `장학금수당_계좌신청내역${fileTag(opt)}_${today()}.xlsx`);
+  await addLog("엑셀 다운로드", `${opt.list.length}건 · ${opt.label} · 계좌번호 ${opt.mask ? "가림" : "전체"}`);
   loadLogs();
 };
 
@@ -472,8 +501,8 @@ $("#attachZipBtn").onclick = async () => {
     }
     const xl = makeXlsx("신청내역", XL_HEAD, opt.list.map((r, i) => toRow(r, i, false)), XL_W);
     files.unshift({ name: `신청내역_${today()}.xlsx`, data: new Uint8Array(await xl.arrayBuffer()) });
-    saveBlob(makeZip(files), `장학금수당_첨부서류_${today()}.zip`);
-    await addLog("통장사본 ZIP 다운로드", `${opt.list.length}건 · 파일 ${files.length - 1}개${fail ? ` · 실패 ${fail}` : ""} · ${opt.scope === "all" ? "전체" : "조회결과"}`);
+    saveBlob(makeZip(files), `장학금수당_첨부서류${fileTag(opt)}_${today()}.zip`);
+    await addLog("통장사본 ZIP 다운로드", `${opt.list.length}건 · 파일 ${files.length - 1}개${fail ? ` · 실패 ${fail}` : ""} · ${opt.label}`);
     if (fail) toast(`${fail}개 파일을 받지 못했습니다.`, 4000);
     loadLogs();
   } finally { btn.disabled = false; $("#prog").textContent = ""; }
@@ -481,11 +510,12 @@ $("#attachZipBtn").onclick = async () => {
 
 
 /* ---------- 하위 탭 ---------- */
-$$(".subtabs button").forEach(b => b.addEventListener("click", () => {
-  $$(".subtabs button").forEach(x => x.classList.toggle("on", x === b));
-  $("#sub-apps").classList.toggle("hidden", b.dataset.sub !== "apps");
-  $("#sub-progs").classList.toggle("hidden", b.dataset.sub !== "progs");
-}));
+function showSub(name) {
+  $$(".subtabs button").forEach(x => x.classList.toggle("on", x.dataset.sub === name));
+  $("#sub-apps").classList.toggle("hidden", name !== "apps");
+  $("#sub-progs").classList.toggle("hidden", name !== "progs");
+}
+$$(".subtabs button").forEach(b => b.addEventListener("click", () => showSub(b.dataset.sub)));
 
 /* ---------- 사업·대회 관리 ---------- */
 async function loadPrograms() {
@@ -494,14 +524,22 @@ async function loadPrograms() {
   try { teamsAll = await SB.selectAll("teams", "select=id,program_id,college,dept,name&order=name.asc"); }
   catch (err) { console.warn(err); teamsAll = []; }
   const tcount = id => teamsAll.filter(t => t.program_id === id).length;
-  const count = id => all.filter(r => r.program_id === id).length;
+  // 사업별 신청 현황: 학생 수·건수 + 처리 상태별(학번별 최근 신청 기준)
+  const summary = id => {
+    const list = all.filter(r => r.program_id === id);
+    if (!list.length) return `<span class="hint">신청 없음</span>`;
+    const lat = list.filter(r => r._latest), c = s => lat.filter(r => r.status === s).length;
+    const parts = [["접수", "wait"], ["확인완료", "okk"], ["지급완료", "paid"], ["반려", "rej"]]
+      .filter(([s]) => c(s)).map(([s, k]) => `<span class="tag ${k}">${s} ${c(s)}</span>`).join(" ");
+    return `<button type="button" class="linkbtn" data-pview="${esc(id)}" title="이 사업·대회의 신청내역 보기"><b>${new Set(list.map(r => r.stu_id)).size}명</b> · ${list.length}건 ›</button><div class="pstat">${parts}</div>`;
+  };
   const stTag = st => `<span class="tag ${st === "모집중" ? "okk" : st === "예정" ? "soon" : "wait"}">${st}</span>`;
   $("#progRows").innerHTML = programs.length ? programs.map(p => {
     const st = programState(p);
     return `<tr class="${editingProg === p.id ? "editing" : ""}"><td>${stTag(st)}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.pay_type)}</td>
       <td>${esc(periodText(p))}</td>
       <td><button class="btn ghost sm" data-pteams="${esc(p.id)}">${tcount(p.id) ? `팀 목록 ${tcount(p.id)}` : "팀 등록"}</button></td>
-      <td>${count(p.id)}건</td>
+      <td>${summary(p.id)}</td>
       <td><div class="rowbtns">
         <button class="btn ghost sm" data-pedit="${esc(p.id)}">수정</button>
         <button class="btn ghost sm" data-ptoggle="${esc(p.id)}">${p.active ? "마감" : "재개"}</button>
@@ -510,11 +548,7 @@ async function loadPrograms() {
   }).join("") : `<tr><td colspan="7" class="empty">등록된 사업·대회가 없습니다. 위에서 등록하세요.</td></tr>`;
   const open = programs.filter(p => programState(p) === "모집중").length;
   $("#progCnt").textContent = programs.length ? `(모집중 ${open})` : "";
-  const keep = $("#fProg").value, sel = $("#fProg");
-  sel.length = 1;
-  programs.forEach(p => sel.add(new Option(p.name, p.id)));
-  sel.add(new Option("(사업·대회 없이 신청)", "__none"));
-  sel.value = [...sel.options].some(o => o.value === keep) ? keep : "";
+  drawProgTabs();
 }
 
 function resetProgForm() {
@@ -551,6 +585,8 @@ $("#progForm").addEventListener("submit", async e => {
 $("#progRows").addEventListener("click", async e => {
   const t = e.target;
   if (t.dataset.pteams) { const p = programs.find(x => x.id === t.dataset.pteams); if (p) openTeams(p); return; }
+  const pv = t.closest("[data-pview]");
+  if (pv) { showSub("apps"); selectProg(pv.dataset.pview); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
   const id = t.dataset.pedit || t.dataset.ptoggle || t.dataset.pdel; if (!id) return;
   const p = programs.find(x => x.id === id); if (!p) return;
   if (t.dataset.pedit) {
