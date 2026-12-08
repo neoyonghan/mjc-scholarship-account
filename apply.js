@@ -196,7 +196,8 @@ F.addEventListener("submit", async e => {
     });
     let no = null;
     try { no = await SB.rpc("receipt_no", { p_id: id }); } catch (e) { console.warn(e); }
-    showDone(id, no);
+    const pg = F.program.disabled ? null : programs.find(x => x.id === v("program"));
+    showDone(id, no, pg ? pg.name : "");
   } catch (err) {
     console.error(err);
     let msg = "제출하지 못했습니다. 잠시 후 다시 시도해 주세요.";
@@ -222,8 +223,8 @@ F.addEventListener("submit", async e => {
 
 // 접수번호: 서버가 매긴 일련번호(세 자리, 001부터). 번호를 못 받으면 신청 ID 앞 8자리로 대신 표시
 const receiptText = (id, no) => (Number(no) > 0 ? String(no).padStart(3, "0") : id.slice(0, 8).toUpperCase());
-function showDone(id, no) {
-  $("#rcpt").textContent = "접수번호 " + receiptText(id, no) + " · " + loc(new Date().toISOString()).slice(0, 16);
+function showDone(id, no, progName) {   // 접수번호는 사업·대회별 번호
+  $("#rcpt").textContent = (progName ? progName + " · " : "") + "접수번호 " + receiptText(id, no) + " · " + loc(new Date().toISOString()).slice(0, 16);
   resetForm();
   $("#formWrap").classList.add("hidden");
   $("#doneWrap").classList.remove("hidden");

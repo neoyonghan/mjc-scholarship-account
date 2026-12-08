@@ -138,6 +138,27 @@ create index if not exists applications_program_idx on public.applications (prog
 create index if not exists applications_team_idx    on public.applications (team_id);
 create unique index if not exists applications_seq_uidx on public.applications (seq);
 
+-- 사업·대회별 접수번호(001, 002 …): 사업·대회마다 따로 매김. seq 는 전체 일련번호(내부용)로 유지
+alter table public.applications add column if not exists prog_seq integer;
+create table if not exists public.app_counters (
+  scope text primary key,                     -- 사업 id 또는 'none'(사업 없이 신청)
+  last  integer not null
+);
+alter table public.app_counters enable row level security;
+revoke all on public.app_counters from anon, authenticated;   -- 트리거(서버)만 사용
+-- 기존 신청서: 사업·대회별로 신청 순서대로 번호 채우기(다시 실행해도 이미 매긴 번호는 그대로)
+with mx as (select coalesce(program_id::text, 'none') as sc, coalesce(max(prog_seq), 0) as m
+              from public.applications group by 1),
+     n  as (select id, coalesce(program_id::text, 'none') as sc,
+                   row_number() over (partition by program_id order by created_at, id) as r
+              from public.applications where prog_seq is null)
+update public.applications a set prog_seq = mx.m + n.r from n join mx on mx.sc = n.sc where a.id = n.id;
+insert into public.app_counters (scope, last)
+  select coalesce(program_id::text, 'none'), max(prog_seq) from public.applications group by 1
+on conflict (scope) do update set last = greatest(public.app_counters.last, excluded.last);
+create unique index if not exists applications_prog_seq_uidx
+  on public.applications (coalesce(program_id::text, 'none'), prog_seq);
+
 alter table public.applications enable row level security;
 revoke all on public.applications from anon, authenticated;
 grant insert (id, pay_type, program_id, stu_id, name, dept, grade, phone, email,
@@ -159,7 +180,7 @@ create policy "applications_delete_admin" on public.applications for delete to a
 -- 신청 직후 학생에게 접수번호만 보여 주기(30분 이내, id를 아는 경우)
 create or replace function public.receipt_no(p_id uuid)
 returns bigint language sql stable security definer set search_path = '' as $$
-  select a.seq from public.applications a
+  select coalesce(a.prog_seq, a.seq) from public.applications a      -- 사업·대회별 접수번호
    where a.id = p_id and a.created_at > now() - interval '30 minutes'
 $$;
 grant execute on function public.receipt_no(uuid) to anon, authenticated;
@@ -199,7 +220,11 @@ begin
   if new.bank_doc_path is null then        -- 통장 사본 필수
     raise exception 'BANKDOC_REQUIRED' using errcode = 'P0001', hint = '통장 사본을 첨부해야 합니다.';
   end if;
-  new.seq := nextval('public.applications_seq_no');   -- 접수번호는 서버가 매김
+  new.seq := nextval('public.applications_seq_no');   -- 전체 일련번호(내부용)
+  -- 사업·대회별 접수번호: 사업마다 1부터(삭제돼도 번호를 다시 쓰지 않음)
+  insert into public.app_counters as c (scope, last) values (coalesce(new.program_id::text, 'none'), 1)
+    on conflict (scope) do update set last = c.last + 1
+    returning c.last into new.prog_seq;
   return new;
 end $$;
 revoke all on function public.applications_guard() from public;

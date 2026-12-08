@@ -148,7 +148,10 @@ async function load() {
   // '최근 신청'은 사업·대회마다 따로: 두 사업에 신청한 학생은 사업별로 1건씩 처리 대상
   headSP = new Map();
   for (const r of all) { const k = r.stu_id + "|" + progKey(r); r._latest = !headSP.has(k); if (r._latest) headSP.set(k, r); }
-  for (const list of byStu.values()) {
+  // 'N회 신청'·계좌 변경도 같은 사업·대회 안에서만 비교(다른 사업 신청은 별개)
+  const bySP = new Map();
+  for (const r of all) { const k = r.stu_id + "|" + progKey(r); if (!bySP.has(k)) bySP.set(k, []); bySP.get(k).push(r); }
+  for (const list of bySP.values()) {
     list.forEach((r, i) => {
       r._count = list.length;
       const prev = list[i + 1];
@@ -204,8 +207,7 @@ $("#expDel").onclick = async () => {
       done += part.length;
     }
   } catch (err) { if (handleAuthError(err)) return; toast("일부만 삭제했습니다: " + err.message, 5000); }
-  const nos = list.slice(0, done).map(receiptNo).sort();
-  if (done) await addLog("보관기간 경과 삭제", `${done}건 (#${nos[0]}~#${nos[nos.length - 1]})`);
+  if (done) await addLog("보관기간 경과 삭제", `${done}건 (${[...new Set(list.slice(0, done).map(x => x.program || "사업없음"))].join(", ")})`);
   toast(`${done}건을 삭제했습니다.`); load();
 };
 
@@ -232,7 +234,10 @@ $("#paidBtn").onclick = async () => {
    team : 같은 사업·같은 팀에 신청한 학생 수(정보용, 팀원은 여럿이 정상)                         */
 const nm = s => String(s || "").replace(/\s+/g, "");
 const tm = s => String(s || "").replace(/\s+/g, "").toLowerCase();
-const receiptNo = r => (r.seq ? String(r.seq).padStart(3, "0") : r.id.slice(0, 8).toUpperCase());
+// 접수번호: 사업·대회별 번호(prog_seq, 001부터). 아직 없으면 전체 일련번호(seq)
+const receiptNo = r => (r.prog_seq ? String(r.prog_seq).padStart(3, "0") : r.seq ? String(r.seq).padStart(3, "0") : r.id.slice(0, 8).toUpperCase());
+// 기록·파일 이름용: 사업명까지 붙여 다른 사업의 같은 번호와 구분
+const receiptFull = r => `${r.program || "사업없음"} #${receiptNo(r)}`;
 let dupGroups = { same: new Map(), name: new Map(), team: new Map() };
 function markDuplicates() {
   const group = keyOf => { const m = new Map(); for (const r of all) { const k = keyOf(r); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
@@ -402,7 +407,9 @@ $("#rows").addEventListener("click", async e => {
   const tr = e.target.closest("tr[data-row]"); const id = e.target.dataset.view || (tr && tr.dataset.row); if (!id) return;
   if (window.getSelection && String(window.getSelection()).length) return;   // 글자를 드래그해 복사할 때는 열지 않음
   const r = all.find(x => x.id === id); if (!r) return;
-  const hist = byStu.get(r.stu_id) || [r];
+  const sameProg = x => progKey(x) === progKey(r);
+  const hist = (byStu.get(r.stu_id) || [r]).filter(sameProg);          // 이 사업·대회의 신청 이력
+  const other = (byStu.get(r.stu_id) || []).filter(x => !sameProg(x));  // 다른 사업·대회 신청(참고)
   const bg = document.createElement("div"); bg.className = "modal-bg";
   bg.innerHTML = `<div class="modal">
     <h3>${esc(r.name)} <small class="hint">${esc(r.stu_id)} · 접수번호 ${esc(receiptNo(r))}</small></h3>
@@ -415,9 +422,12 @@ $("#rows").addEventListener("click", async e => {
       <dt>신청일시</dt><dd>${loc(r.created_at).slice(0, 16)}</dd>
     </dl>
     ${dupDetail(r)}
-    ${hist.length > 1 ? `<div class="notice warn" style="margin-bottom:6px">이 학번으로 ${hist.length}회 신청되었습니다. 계좌가 바뀐 경우 본인 확인 후 처리하세요.</div>
+    ${hist.length > 1 ? `<div class="notice warn" style="margin-bottom:6px">이 사업·대회에 이 학번으로 ${hist.length}회 신청되었습니다. 계좌가 바뀐 경우 본인 확인 후 처리하세요.</div>
       <table class="hist"><tr><th>접수번호</th><th>신청일시</th><th>성명 · 팀명</th><th>은행 · 계좌</th><th>예금주</th><th>상태</th></tr>
       ${hist.map(h => `<tr class="${h.id === r.id ? "cur" : ""}"><td>${esc(receiptNo(h))}</td><td>${loc(h.created_at).slice(0, 16)}</td><td>${esc(h.name)} · ${esc(h.team) || "-"}</td><td>${esc(h.bank)} ${esc(h.account)}</td><td>${esc(h.holder)}</td><td>${esc(h.status)}</td></tr>`).join("")}</table>` : ""}
+    ${other.length ? `<details style="margin:4px 0 10px"><summary class="hint" style="cursor:pointer">참고: 다른 사업·대회 신청 ${other.length}건 (중복 아님)</summary>
+      <table class="hist"><tr><th>사업·대회</th><th>접수번호</th><th>신청일시</th><th>팀명</th><th>은행 · 계좌</th><th>상태</th></tr>
+      ${other.map(h => `<tr><td>${esc(h.program) || "-"}</td><td>${esc(receiptNo(h))}</td><td>${loc(h.created_at).slice(0, 16)}</td><td>${esc(h.team) || "-"}</td><td>${esc(h.bank)} ${esc(h.account)}</td><td>${esc(h.status)}</td></tr>`).join("")}</table></details>` : ""}
     <div class="docs">
       <figure id="fig-bank">${r.bank_doc_path ? '<div class="empty" style="padding:30px 0">불러오는 중…</div>' : '<div class="empty" style="padding:30px 0">미제출</div>'}<figcaption>통장사본</figcaption></figure>
     </div>
@@ -447,11 +457,11 @@ $("#rows").addEventListener("click", async e => {
       const name = `${personKey(r)}_${cap}${extOf(path)}`;
       fig.innerHTML = (blob.type.startsWith("image/") ? `<img src="${u}" alt="${cap}">` : `<div style="font-size:40px;padding:20px 0">📄</div>`)
         + `<figcaption>${cap} · <a href="#" data-dl>내려받기</a></figcaption>`;
-      $("[data-dl]", fig).onclick = ev => { ev.preventDefault(); saveBlob(blob, name); addLog("첨부서류 다운로드", `#${receiptNo(r)} - ${cap}`); };
+      $("[data-dl]", fig).onclick = ev => { ev.preventDefault(); saveBlob(blob, name); addLog("첨부서류 다운로드", `${receiptFull(r)} - ${cap}`); };
     } catch (err) { if (!handleAuthError(err)) fig.innerHTML = `<div class="empty" style="padding:30px 0">불러오기 실패</div><figcaption>${cap}</figcaption>`; }
   };
   show(r.bank_doc_path, "#fig-bank", "통장사본");
-  addLog("상세 조회", `#${receiptNo(r)}`);
+  addLog("상세 조회", receiptFull(r));
 
   $("#saveBtn", bg).onclick = async () => {
     const status = $("#stSel", bg).value, memo = $("#memo", bg).value.trim();
@@ -459,7 +469,7 @@ $("#rows").addEventListener("click", async e => {
       return toast("계좌변경 건입니다. 본인 확인 방법(예: 전화 확인 11/29)을 메모에 적어야 확인완료할 수 있습니다.", 5000);
     try {
       await SB.update("applications", "id=eq." + encodeURIComponent(r.id), { status, admin_memo: memo || null });
-      await addLog("상태 변경", `#${receiptNo(r)}: ${r.status} → ${status}`);
+      await addLog("상태 변경", `${receiptFull(r)}: ${r.status} → ${status}`);
       if (status !== r.status) r.status_at = new Date().toISOString();   // 보관기간 기준 시각(서버 트리거와 같게)
       r.status = status; r.admin_memo = memo; close(); toast("저장되었습니다.");
       await loadPrograms(); render();                                       // 사업·대회 관리 표의 상태별 건수도 바로 반영
@@ -470,7 +480,7 @@ $("#rows").addEventListener("click", async e => {
     try {
       if (r.bank_doc_path) await SB.removeFiles(CONFIG.BUCKET, [r.bank_doc_path]);
       await SB.remove("applications", "id=eq." + encodeURIComponent(r.id));
-      await addLog("신청 삭제", `#${receiptNo(r)}`);
+      await addLog("신청 삭제", receiptFull(r));
       close(); toast("삭제되었습니다."); load();
     } catch (err) { if (!handleAuthError(err)) toast("삭제하지 못했습니다: " + err.message, 4000); }
   };
@@ -528,7 +538,7 @@ $("#attachZipBtn").onclick = async () => {
   const opt = await chooseOptions("통장 사본 일괄 다운로드(ZIP)", false); if (!opt) return;
   const jobs = [];
   opt.list.forEach(r => {
-    const k = `${receiptNo(r)}_${personKey(r)}`;
+    const k = `${safeName(r.program || "사업없음")}/${receiptNo(r)}_${personKey(r)}`;   // 사업·대회별 폴더
     if (r.bank_doc_path) jobs.push({ path: r.bank_doc_path, name: `${k}/통장사본${extOf(r.bank_doc_path)}` });
   });
   if (!jobs.length) return toast("제출된 통장 사본이 없습니다.");
