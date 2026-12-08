@@ -225,9 +225,10 @@ $("#paidBtn").onclick = async () => {
 
 
 /* ---------- 중복 확인 (학번 · 성명 · 팀명) ----------
+   ※ 모든 중복 확인은 '같은 사업·대회 안에서만' 비교함(다른 사업에 신청한 것은 중복 아님)
    same : 같은 사업·대회에 학번·성명·팀명이 모두 같은 신청이 2건 이상 → 같은 사람이 여러 번 제출
-   stu  : 같은 학번인데 성명이 다르거나, 같은 사업·대회에서 팀명이 다른 신청이 있음 → 학번 오타 또는 다른 팀 중복 신청 확인
-   name : 같은 성명인데 학번이 다른 신청이 있음 → 동명이인인지, 학번을 잘못 쓴 것인지 확인
+   stu  : 같은 사업·대회에 같은 학번인데 성명이나 팀명이 다른 신청이 있음 → 학번 오타 또는 다른 팀 중복 신청 확인
+   name : 같은 사업·대회에 같은 성명인데 학번이 다른 신청이 있음 → 동명이인인지, 학번을 잘못 쓴 것인지 확인
    team : 같은 사업·같은 팀에 신청한 학생 수(정보용, 팀원은 여럿이 정상)                         */
 const nm = s => String(s || "").replace(/\s+/g, "");
 const tm = s => String(s || "").replace(/\s+/g, "").toLowerCase();
@@ -237,16 +238,17 @@ function markDuplicates() {
   const group = keyOf => { const m = new Map(); for (const r of all) { const k = keyOf(r); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
   const sameKey = r => `${progKey(r)}|${r.stu_id}|${nm(r.name)}|${tm(r.team)}`;
   const same = group(sameKey);
-  const name = group(r => nm(r.name));
+  const nameKey = r => `${progKey(r)}|${nm(r.name)}`;
+  const name = group(nameKey);
   const team = group(r => (r.team ? `${r.program_id || ""}|${tm(r.team)}` : null));
   dupGroups = { same, name, team };
   for (const r of all) {
     const s = same.get(sameKey(r));
-    const st = byStu.get(r.stu_id) || [];
-    const nmList = name.get(nm(r.name)) || [];
+    const st = (byStu.get(r.stu_id) || []).filter(x => progKey(x) === progKey(r));   // 같은 학번 · 같은 사업·대회
+    const nmList = name.get(nameKey(r)) || [];
     const tmList = r.team ? team.get(`${r.program_id || ""}|${tm(r.team)}`) || [] : [];
     r._dupSame = s.length > 1 ? s.length : 0;
-    r._dupStu = st.some(x => nm(x.name) !== nm(r.name) || (progKey(x) === progKey(r) && tm(x.team) !== tm(r.team)));
+    r._dupStu = st.some(x => nm(x.name) !== nm(r.name) || tm(x.team) !== tm(r.team));
     r._dupName = new Set(nmList.map(x => x.stu_id)).size > 1;
     r._teamN = new Set(tmList.map(x => x.stu_id)).size;
     r._dup = !!(r._dupSame || r._dupStu || r._dupName);
@@ -258,14 +260,14 @@ function dupMatch(r, f) {
   return !f || (f === "any" ? r._dup : f === "same" ? r._dupSame > 0 : f === "stu" ? r._dupStu : f === "name" ? r._dupName : f === "team" ? r._teamN > 1 : true);
 }
 function dupSortKey(r, f) {
-  if (f === "name") return nm(r.name) + "|" + r.stu_id;
+  if (f === "name") return progKey(r) + "|" + nm(r.name) + "|" + r.stu_id;
   if (f === "team") return (r.program || "") + "|" + tm(r.team) + "|" + r.stu_id;
   return r.stu_id + "|" + nm(r.name);
 }
 function dupTags(r) {
-  return (r._dupSame ? `<span class="tag dup" title="학번·성명·팀명이 모두 같은 신청">중복 ${r._dupSame}건</span> ` : "")
-       + (r._dupStu ? `<span class="tag dup2" title="같은 학번으로 성명 또는 팀명이 다르게 신청됨">학번 확인</span> ` : "")
-       + (r._dupName ? `<span class="tag dup2" title="같은 성명으로 다른 학번이 있음(동명이인 또는 학번 오타)">성명 확인</span> ` : "");
+  return (r._dupSame ? `<span class="tag dup" title="같은 사업·대회에 학번·성명·팀명이 모두 같은 신청">중복 ${r._dupSame}건</span> ` : "")
+       + (r._dupStu ? `<span class="tag dup2" title="같은 사업·대회에 같은 학번으로 성명 또는 팀명이 다르게 신청됨">학번 확인</span> ` : "")
+       + (r._dupName ? `<span class="tag dup2" title="같은 사업·대회에 같은 성명으로 다른 학번이 있음(동명이인 또는 학번 오타)">성명 확인</span> ` : "");
 }
 
 const progLabel = sel => !sel ? "전체 사업·대회" : sel === "__none" ? "사업·대회 없이 신청" : ((programs.find(p => p.id === sel) || {}).name || "삭제된 사업·대회");
@@ -374,10 +376,10 @@ function dupDetail(r) {
   const out = [];
   const li = x => `<li>${esc(receiptNo(x))} · ${esc(x.name)} (${esc(x.stu_id)}) · ${esc(x.team) || "팀 없음"} · ${esc(x.dept)} · ${loc(x.created_at).slice(0, 10)}</li>`;
   if (r._dupSame) out.push(`<div class="notice warn" style="margin-bottom:6px">학번·성명·팀명이 모두 같은 신청이 <b>${r._dupSame}건</b> 있습니다. 같은 사람이 여러 번 제출한 것이니 최근 1건만 처리하고 나머지는 반려하세요.</div>`);
-  if (r._dupStu) out.push(`<div class="notice warn" style="margin-bottom:6px">같은 학번으로 <b>성명 또는 팀명이 다른</b> 신청이 있습니다. 아래 신청 이력에서 학번 오타인지, 다른 팀으로 중복 신청했는지 확인하세요.</div>`);
+  if (r._dupStu) out.push(`<div class="notice warn" style="margin-bottom:6px">이 사업·대회에 같은 학번으로 <b>성명 또는 팀명이 다른</b> 신청이 있습니다. 아래 신청 이력에서 학번 오타인지, 다른 팀으로 중복 신청했는지 확인하세요.</div>`);
   if (r._dupName) {
-    const others = (dupGroups.name.get(nm(r.name)) || []).filter(x => x.stu_id !== r.stu_id);
-    out.push(`<div class="notice warn" style="margin-bottom:6px">같은 성명으로 <b>다른 학번</b>의 신청이 있습니다. 동명이인인지, 학번을 잘못 쓴 것인지 확인하세요.</div><ul class="duplist">${others.map(li).join("")}</ul>`);
+    const others = (dupGroups.name.get(`${progKey(r)}|${nm(r.name)}`) || []).filter(x => x.stu_id !== r.stu_id);
+    out.push(`<div class="notice warn" style="margin-bottom:6px">이 사업·대회에 같은 성명으로 <b>다른 학번</b>의 신청이 있습니다. 동명이인인지, 학번을 잘못 쓴 것인지 확인하세요.</div><ul class="duplist">${others.map(li).join("")}</ul>`);
   }
   if (r._teamN > 1) {
     const mates = (dupGroups.team.get(`${r.program_id || ""}|${tm(r.team)}`) || []).filter(x => x.id !== r.id);
